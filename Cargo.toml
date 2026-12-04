@@ -1,6 +1,6 @@
 [package]
 name = "accounting-api"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "HTTP API over the WyattAu accounting estate — ledger, reconciliation, reports, tax, all from the released crates"
@@ -11,6 +11,8 @@ categories = ["finance", "api-bindings"]
 
 [dependencies]
 double-entry = "=0.1.1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
 ledger-pg = "=0.2.2"
 report-kit = "=0.2.3"
 vat-return = "=0.1.11"
@@ -22,12 +24,13 @@ axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "derive"] }
 tower-http = { version = "0.6", features = ["trace"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
+http-body-util = "0.1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "derive"] }
 
 [lints.clippy]
 unwrap_used = "deny"

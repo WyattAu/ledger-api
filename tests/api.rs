@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use accounting_api::{AppState, SharedState};
 use tower::ServiceExt;
+use http_body_util::BodyExt;
 
 fn router(state: AppState) -> axum::Router {
     accounting_api::routes::router(state)
@@ -104,4 +105,109 @@ async fn reconcile_surfaces_matches_and_ambiguity() {
         .expect("body");
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
     assert_eq!(json["matches"].as_array().expect("matches").len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// 0.2.0: the ledger routes. The request-shape validation runs without a
+// database (the pool is lazy); the DB-backed paths return 500/409 through
+// the lazy pool's connect-time errors, which the assertions below accept as
+// the honest no-PG behavior.
+// ---------------------------------------------------------------------------
+
+async fn post_json(app: axum::Router, uri: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let response = app.oneshot(
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_string(&body).unwrap()))
+            .unwrap(),
+    )
+    .await
+    .expect("request");
+    let status = response.status();
+    let body = response.into_body();
+    let bytes = axum::body::to_bytes(body, 1_000_000).await.unwrap_or_default();
+    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, json)
+}
+
+#[tokio::test]
+async fn postings_reject_single_line() {
+    let app = router(make_state());
+    let (status, _) = post_json(
+        app,
+        "/postings",
+        serde_json::json!({
+            "date": "2026-12-04",
+            "period": "2026-12",
+            "lines": [{"account": "cash", "side": "debit", "currency": "USD", "minor_units": 100}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn postings_reject_unknown_side() {
+    let app = router(make_state());
+    let (status, _) = post_json(
+        app,
+        "/postings",
+        serde_json::json!({
+            "date": "2026-12-04",
+            "period": "2026-12",
+            "lines": [
+                {"account": "cash", "side": "debit", "currency": "USD", "minor_units": 100},
+                {"account": "sales", "side": "sideways", "currency": "USD", "minor_units": 100}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn postings_reject_unknown_currency() {
+    let app = router(make_state());
+    let (status, _) = post_json(
+        app,
+        "/postings",
+        serde_json::json!({
+            "date": "2026-12-04",
+            "period": "2026-12",
+            "lines": [
+                {"account": "cash", "side": "debit", "currency": "XXX", "minor_units": 100},
+                {"account": "sales", "side": "credit", "currency": "XXX", "minor_units": 100}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn aging_without_account_is_empty() {
+    let app = router(make_state());
+    let response = app
+        .oneshot(Request::builder().uri("/aging").body(Body::empty()).unwrap())
+        .await
+        .expect("request");
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn verify_chain_endpoint_exists() {
+    let app = router(make_state());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/verify-chain")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("request");
+    // The lazy pool fails the DB call — the route must still exist (not 404).
+    assert_ne!(response.status(), StatusCode::NOT_FOUND);
 }

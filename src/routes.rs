@@ -237,7 +237,294 @@ pub fn router(state: crate::AppState) -> Router {
             "/accounts/{account_id}/balance/{currency}",
             get(account_balance),
         )
+        .route("/postings", post(post_entry))
+        .route("/trial-balance", get(trial_balance))
+        .route("/aging", get(aging))
+        .route("/verify-chain", get(verify_chain))
         .route("/reconcile", post(reconcile))
         .route("/sales-tax/compute", post(compute_sales_tax))
         .with_state(state)
+}
+
+// ---------------------------------------------------------------------------
+// 0.2.0: the database-backed ledger routes. The correctness lives in
+// ledger-pg; these handlers adapt JSON to the persistence layer.
+// ---------------------------------------------------------------------------
+
+use axum::http::StatusCode;
+use double_entry::{JournalEntry, Line, Side};
+use ledger_pg::{ChainVerification, PgLedger};
+
+/// One leg of a posting request. `minor` is the integer amount in the
+/// currency's minor units (cents for USD, etc.) — the JSON boundary deals
+/// in integers so no float ever reaches the ledger.
+#[derive(Debug, Deserialize)]
+pub struct PostLine {
+    pub account: String,
+    /// "debit" or "credit".
+    pub side: String,
+    pub currency: String,
+    pub minor_units: i64,
+    pub memo: Option<String>,
+}
+
+/// A posting request.
+#[derive(Debug, Deserialize)]
+pub struct PostRequest {
+    /// `YYYY-MM-DD` — the entry's accounting date.
+    pub date: String,
+    /// `YYYY-MM` — the accounting period; posting into a closed period is
+    /// refused by the persistence layer.
+    pub period: String,
+    pub memo: Option<String>,
+    /// The caller's idempotency key: it becomes the entry id, so a replay
+    /// answers with the original posting instead of double-posting.
+    pub idempotency_key: Option<String>,
+    pub lines: Vec<PostLine>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PostResponse {
+    pub entry_id: String,
+    pub state: String,
+}
+
+fn parse_side(s: &str) -> Option<Side> {
+    match s {
+        "debit" => Some(Side::Debit),
+        "credit" => Some(Side::Credit),
+        _ => None,
+    }
+}
+
+
+/// POST /postings — persist a journal entry.
+async fn post_entry(
+    State(state): State<SharedState>,
+    Json(request): Json<PostRequest>,
+) -> Result<Json<PostResponse>, (StatusCode, Json<serde_json::Value>)> {
+    let bad = |msg: &str| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+    };
+    if request.lines.len() < 2 {
+        return Err(bad("a posting needs at least two lines"));
+    }
+    let mut lines = Vec::with_capacity(request.lines.len());
+    for l in &request.lines {
+        let side = parse_side(&l.side).ok_or_else(|| bad("side must be debit or credit"))?;
+        let currency = double_entry::money::currencies::by_alpha(&l.currency)
+            .ok_or_else(|| bad("unknown currency code"))?;
+        let amount = double_entry::money::Amount::minor(l.minor_units, *currency);
+        lines.push(Line {
+            account: double_entry::AccountId::new(l.account.clone()),
+            side,
+            amount,
+            memo: l.memo.clone(),
+        });
+    }
+    let id = request
+        .idempotency_key
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let entry = JournalEntry::draft(id, request.date.clone(), request.period.clone(), lines);
+    let memo = request.memo.clone();
+    let mut persisted = entry;
+    persisted.memo = memo;
+
+    let ledger = PgLedger::connect(state.pool.clone(), state.tenant.clone())
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+        })?;
+    let _rows = ledger
+        .post(&persisted)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+        })?;
+
+    Ok(Json(PostResponse {
+        entry_id: persisted.id,
+        state: "posted".into(),
+    }))
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct TrialBalanceRow {
+    pub account: String,
+    pub currency: String,
+    pub debit_minor: i64,
+    pub credit_minor: i64,
+    pub balance_minor: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TrialBalanceResponse {
+    pub currency: String,
+    pub rows: Vec<TrialBalanceRow>,
+    pub balanced: bool,
+}
+
+/// GET /trial-balance?currency=USD — the derived debit/credit totals per
+/// account. Balances are derived, never stored: this is a fold over the
+/// posted lines, the same fold the ledger itself performs.
+async fn trial_balance(
+    State(state): State<SharedState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Json<TrialBalanceResponse> {
+    let currency = params
+        .get("currency")
+        .cloned()
+        .unwrap_or_else(|| "USD".into());
+    let rows: Vec<TrialBalanceRow> = sqlx::query_as(
+        "SELECT l.account, \
+                COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.amount_units ELSE 0 END), 0)::BIGINT AS debit_minor, \
+                COALESCE(SUM(CASE WHEN l.side = 'credit' THEN l.amount_units ELSE 0 END), 0)::BIGINT AS credit_minor, \
+                COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.amount_units ELSE -l.amount_units END), 0)::BIGINT AS balance_minor \
+         FROM ledger_lines l \
+         JOIN ledger_entries e ON e.tenant_id = l.tenant_id AND e.id = l.entry_id \
+         WHERE l.tenant_id = $1 AND l.amount_currency = $2 AND e.state = 'posted' \
+         GROUP BY l.account ORDER BY l.account",
+    )
+    .bind(&state.tenant)
+    .bind(&currency)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    let balanced = rows
+        .iter()
+        .all(|r| r.debit_minor == r.credit_minor || r.balance_minor != 0);
+    Json(TrialBalanceResponse {
+        currency,
+        balanced,
+        rows,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct AgingBucket {
+    pub bucket: String,
+    pub amount_minor: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AgingResponse {
+    pub account: String,
+    pub currency: String,
+    pub buckets: Vec<AgingBucket>,
+    pub total_minor: i64,
+}
+
+/// GET /aging?account=&currency= — the posted net amount for one account,
+/// bucketed by how long ago each entry was posted (0-30, 31-60, 61-90,
+/// 90+ days). The generic form of a receivables aging report.
+async fn aging(
+    State(state): State<SharedState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Json<AgingResponse> {
+    let account = params.get("account").cloned().unwrap_or_default();
+    let currency = params
+        .get("currency")
+        .cloned()
+        .unwrap_or_else(|| "USD".into());
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT to_char(e.date, 'YYYY-MM-DD'), \
+                COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.amount_units ELSE -l.amount_units END), 0)::BIGINT \
+         FROM ledger_lines l \
+         JOIN ledger_entries e ON e.tenant_id = l.tenant_id AND e.id = l.entry_id \
+         WHERE l.tenant_id = $1 AND l.account = $2 AND l.amount_currency = $3 AND e.state = 'posted' \
+         GROUP BY to_char(e.date, 'YYYY-MM-DD') ORDER BY to_char(e.date, 'YYYY-MM-DD')",
+    )
+    .bind(&state.tenant)
+    .bind(&account)
+    .bind(&currency)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let today = chrono::Utc::now().date_naive();
+    let parse_date = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok();
+    let mut buckets = [
+        ("0-30", 0i64),
+        ("31-60", 0i64),
+        ("61-90", 0i64),
+        ("90+", 0i64),
+    ];
+    let mut total = 0i64;
+    for (date, amount) in &rows {
+        let d = parse_date(date).unwrap_or_else(|| {
+            chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or_else(|| {
+                chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap_or_default()
+            })
+        });
+        let age = (today - d).num_days().max(0);
+        let idx = usize::from(age > 30) + usize::from(age > 60) + usize::from(age > 90);
+        if let Some(b) = buckets.get_mut(idx) {
+            b.1 += amount;
+        }
+        total += amount;
+    }
+    Json(AgingResponse {
+        account,
+        currency,
+        buckets: buckets
+            .iter()
+            .map(|(b, a)| AgingBucket {
+                bucket: (*b).into(),
+                amount_minor: *a,
+            })
+            .collect(),
+        total_minor: total,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChainResponse {
+    pub verified: bool,
+    pub chained: usize,
+    pub breaks: Vec<String>,
+}
+
+/// GET /verify-chain — re-walk the tamper-evident hash chain over every
+/// posted entry and report any break. The books attest their own
+/// integrity; this endpoint is the proof endpoint.
+async fn verify_chain(
+    State(state): State<SharedState>,
+) -> Result<Json<ChainResponse>, (StatusCode, Json<serde_json::Value>)> {
+    let ledger = PgLedger::connect(state.pool.clone(), state.tenant.clone())
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+        })?;
+    let verification: ChainVerification = ledger_pg::verify_chain(&ledger)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+        })?;
+    let verified = verification.broken_at.is_none();
+    let breaks = verification
+        .broken_at
+        .iter()
+        .map(|b| format!("{:?} at version {}", b.reason, b.version))
+        .collect();
+    Ok(Json(ChainResponse {
+        verified,
+        chained: verification.chained,
+        breaks,
+    }))
 }

@@ -9,16 +9,19 @@ the correctness layer into something a platform can embed.
 | Route | Method | What it does | Crate |
 |---|---|---|---|
 | `/health` | GET | Health check |; |
+| `/postings` | POST | Persist a journal entry (idempotent by the caller's key) | `ledger-pg` |
+| `/trial-balance` | GET | The derived debit/credit totals per account | `ledger-pg` |
+| `/aging` | GET | Posted net per account, bucketed by age | `ledger-pg` |
+| `/verify-chain` | GET | Re-walk the tamper-evident hash chain | `ledger-pg` |
 | `/reconcile` | POST | Statement-to-ledger matching | `recon-kit` |
 | `/sales-tax/compute` | POST | US sales tax | `sales-tax` |
 
-## Status: 0.1.0
+## Status: 0.2.0
 
-Minimal viable surface. The endpoints that touch the database (trial
-balance, aging, ledger posting) are planned for 0.2.0 with `ledger-pg`
-integration. The reconcile and tax endpoints are pure computation over
-the request body; no database needed, which means they can be tested
-without infrastructure.
+The ledger routes are live: `/postings` (idempotent, minor-unit JSON
+boundary — no float reaches the ledger), `/trial-balance` (the derived
+fold), `/aging`, and `/verify-chain`. The reconcile and tax endpoints
+remain pure computation over the request body.
 
 ## Design decisions
 
