@@ -7,8 +7,10 @@ name = "accounting-api"
 version = "0.2.0"
 dependencies = [
  "axum",
+ "base64",
  "chrono",
  "double-entry",
+ "hmac",
  "http-body-util",
  "ledger-pg",
  "recon-kit",
@@ -16,6 +18,7 @@ dependencies = [
  "sales-tax",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tokio",
  "tower",

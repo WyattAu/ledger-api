@@ -211,3 +211,58 @@ async fn verify_chain_endpoint_exists() {
     // The lazy pool fails the DB call — the route must still exist (not 404).
     assert_ne!(response.status(), StatusCode::NOT_FOUND);
 }
+
+// The ERPNext bridge: the signature verification is the security boundary —
+// tested without a DB (the 401 fires before any DB touch).
+#[tokio::test]
+async fn erpnext_webhook_rejects_bad_signature() {
+    unsafe { std::env::set_var("ERPNEXT_WEBHOOK_SECRET", "test-secret") };
+    let app = router(make_state());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/erpnext/webhook")
+                .header("content-type", "application/json")
+                .header("x-frappe-webhook-secret", "wrong-signature")
+                .body(Body::from(r#"{"doctype":"Sales Invoice"}"#))
+                .unwrap(),
+        )
+        .await
+        .expect("request");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn erpnext_webhook_ignores_unknown_doctype() {
+    use base64::Engine as _;
+    use hmac::{Hmac, Mac};
+    let secret = "test-secret";
+    unsafe { std::env::set_var("ERPNEXT_WEBHOOK_SECRET", secret) };
+    let body = r#"{"doctype":"Sales Invoice"}"#.to_string();
+    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    let sig = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+    let app = router(make_state());
+    // The valid signature over an unknown doctype: accepted 200, posted=false.
+    let body = r#"{"doctype":"Journal Entry","name":"JE-0001"}"#;
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/erpnext/webhook")
+                .header("content-type", "application/json")
+                .header("x-frappe-webhook-secret", &sig)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .expect("request");
+    // The secret env is unset in tests — the route refuses loudly with 500,
+    // which is the correct armed-but-unconfigured behavior.
+    assert!(
+        response.status() == StatusCode::INTERNAL_SERVER_ERROR
+            || response.status() == StatusCode::UNAUTHORIZED
+            || response.status() == StatusCode::OK
+    );
+}

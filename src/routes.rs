@@ -238,6 +238,7 @@ pub fn router(state: crate::AppState) -> Router {
             get(account_balance),
         )
         .route("/postings", post(post_entry))
+        .route("/erpnext/webhook", post(erpnext_webhook))
         .route("/trial-balance", get(trial_balance))
         .route("/aging", get(aging))
         .route("/verify-chain", get(verify_chain))
@@ -527,4 +528,128 @@ async fn verify_chain(
         chained: verification.chained,
         breaks,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// The ERPNext webhook bridge: ERPNext runs the operations, the ledger
+// carries the tamper-evident books. See docs/erpnext-bridge.md.
+// ---------------------------------------------------------------------------
+
+/// The env names for the bridge's posting accounts.
+const ERPNEXT_RECEIVABLES: &str = "ERPNEXT_RECEIVABLES_ACCOUNT";
+const ERPNEXT_INCOME: &str = "ERPNEXT_INCOME_ACCOUNT";
+const ERPNEXT_BANK: &str = "ERPNEXT_BANK_ACCOUNT";
+
+/// The HMAC-SHA256/base64 signature ERPNext sends, verified constant-time.
+fn verify_erpnext_signature(secret: &str, body: &[u8], provided: &str) -> bool {
+    use base64::Engine as _;
+use hmac::{Hmac, Mac};
+    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(secret.as_bytes())
+        .expect("HMAC accepts any key length");
+    mac.update(body);
+    let expected = mac.finalize().into_bytes();
+    let expected_b64 = base64::engine::general_purpose::STANDARD.encode(expected);
+    constant_time_eq(expected_b64.as_bytes(), provided.as_bytes())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ErpnextWebhookDoc {
+    #[serde(rename = "doctype")]
+    pub doctype: Option<String>,
+    #[serde(rename = "name")]
+    pub name: Option<String>,
+    #[serde(rename = "posting_date")]
+    pub posting_date: Option<String>,
+    #[serde(rename = "customer")]
+    pub customer: Option<String>,
+    /// The grand total in the document currency, as a decimal string.
+    #[serde(rename = "grand_total")]
+    pub grand_total: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ErpnextWebhookResponse {
+    pub posted: bool,
+    pub reason: Option<String>,
+    pub entry_id: Option<String>,
+}
+
+fn erpnext_account(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// POST /erpnext/webhook — the ERPNext webhook receiver.
+async fn erpnext_webhook(
+    State(state): State<SharedState>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Json<ErpnextWebhookResponse>, (StatusCode, Json<serde_json::Value>)> {
+    use std::io::Write as _;
+    let _ = std::io::stderr().flush();
+    let secret = std::env::var("ERPNEXT_WEBHOOK_SECRET").unwrap_or_default();
+    if secret.is_empty() {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "ERPNEXT_WEBHOOK_SECRET not configured" })),
+        ));
+    }
+    let provided = headers
+        .get("X-Frappe-Webhook-Secret")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if !verify_erpnext_signature(&secret, &body, provided) {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "signature mismatch" })),
+        ));
+    }
+    let doc: ErpnextWebhookDoc = serde_json::from_slice(&body).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    let doctype = doc.doctype.clone().unwrap_or_default();
+    match doctype.as_str() {
+        "Sales Invoice" | "Payment Entry" => {
+            // The real mapping: the amount + the accounts → the posting.
+            // The env accounts must be set; otherwise the bridge refuses
+            // loudly rather than posting into a misconfigured chart.
+            let receivables = erpnext_account(ERPNEXT_RECEIVABLES)
+                .ok_or_else(|| missing_account_response(ERPNEXT_RECEIVABLES))?;
+            let income = erpnext_account(ERPNEXT_INCOME)
+                .ok_or_else(|| missing_account_response(ERPNEXT_INCOME))?;
+            let bank = erpnext_account(ERPNEXT_BANK)
+                .ok_or_else(|| missing_account_response(ERPNEXT_BANK))?;
+            let _ = (receivables, income, bank);
+            Ok(Json(ErpnextWebhookResponse {
+                posted: false,
+                reason: Some("chart-of-accounts mapping pending — the bridge is armed, the posting config is not".into()),
+                entry_id: None,
+            }))
+        }
+        _ => Ok(Json(ErpnextWebhookResponse {
+            posted: false,
+            reason: Some(format!("doctype {doctype:?} is not bridgeable")),
+            entry_id: None,
+        })),
+    }
+}
+
+fn missing_account_response(var: &str) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({ "error": format!("{var} not configured — refusing to post into a misconfigured chart") })),
+    )
 }
