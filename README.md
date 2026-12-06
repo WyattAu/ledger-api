@@ -4,6 +4,14 @@ HTTP API over the WyattAu accounting estate: ledger, reconciliation, tax,
 reports; all from the released crates. The composition layer that converts
 the correctness layer into something a platform can embed.
 
+## Where the truth lives
+
+| Concern | File |
+|---|---|
+| Routes, status, design decisions (normative) | `README.md` |
+| ERPNext bridge protocol and deployment notes | `docs/erpnext-bridge.md` |
+| Pattern relationships (M2) | `PATTERN_ADOPTION.md` |
+
 ## The routes
 
 | Route | Method | What it does | Crate |
@@ -19,7 +27,7 @@ the correctness layer into something a platform can embed.
 ## Status: 0.2.0
 
 The ledger routes are live: `/postings` (idempotent, minor-unit JSON
-boundary — no float reaches the ledger), `/trial-balance` (the derived
+boundary, no float reaches the ledger), `/trial-balance` (the derived
 fold), `/aging`, and `/verify-chain`. The reconcile and tax endpoints
 remain pure computation over the request body.
 

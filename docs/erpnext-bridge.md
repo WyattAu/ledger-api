@@ -7,7 +7,7 @@ books that can prove their own integrity.
 
 ## The flow
 
-```
+```text
 ERPNext (on submit) ──webhook──▶ ledger-api /erpnext/webhook ──▶ ledger-pg ──▶ tamper-evident chain
 ```
 
@@ -30,7 +30,7 @@ ERPNext's webhook integration sends:
 | Payment Entry | the bank account | the receivables account | the paid amount (minor units) |
 
 The accounts come from the environment (`ERPNEXT_RECEIVABLES_ACCOUNT`,
-`ERPNEXT_INCOME_ACCOUNT`, `ERPNEXT_BANK_ACCOUNT`) — the chart-of-
+`ERPNEXT_INCOME_ACCOUNT`, `ERPNEXT_BANK_ACCOUNT`): the chart-of-
 accounts decision is the operator's, not the bridge's.
 
 Anything else is accepted with `200 {"posted": false, "reason": "doctype"}`:
@@ -42,7 +42,7 @@ receiver deliberately chose not to act on.
 
 ERPNext retries failed deliveries. The bridge uses the document's
 `doctype: name` as the ledger posting's idempotency key, so a replayed
-webhook answers with the original posting instead of double-posting —
+webhook answers with the original posting instead of double-posting:
 the ledger-kit's idempotency claims, reached through the ledger-pg.
 
 ## The reconciliation cadence
@@ -57,7 +57,7 @@ human decision. The ledger proposes; the operator confirms.
 ledger-api + a dedicated PostgreSQL run on the NAS next to ERPNext (the
 bridge is NAS-local: no cross-zone hop for every posting). The stack:
 `/mnt/pool_HDD_x2/infra/stacks/stacks/ledger/`. The ledger's Postgres is
-dedicated — the tamper-evidence property is only as strong as the
+dedicated; the tamper-evidence property is only as strong as the
 isolation of the thing it protects, so no shared credentials with
 forgejo or keycloak.
 
@@ -68,5 +68,5 @@ forgejo or keycloak.
 - No partial invoices: one ERPNext document = one balanced posting.
   Splitting is the operator's bookkeeping decision, made in ERPNext.
 - No historical import: the bridge posts forward from activation. The
-  opening balances are posted once, by hand, as a single journal entry —
+  opening balances are posted once, by hand, as a single journal entry:
   the one event where "the operator confirms" is the entire control.

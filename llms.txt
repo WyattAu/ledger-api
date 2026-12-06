@@ -1,0 +1,9 @@
+# ledger-api
+
+> HTTP API over the WyattAu accounting estate: ledger, reconciliation,
+> tax, and reports, all from the released crates. The composition layer
+> that turns the correctness layer into something a platform can embed.
+
+- [README](README.md): routes, status, design decisions (normative)
+- [docs/erpnext-bridge](docs/erpnext-bridge.md): ERPNext bridge protocol, config, deployment notes
+- [PATTERN_ADOPTION](PATTERN_ADOPTION.md): declared pattern relationships (M2)
