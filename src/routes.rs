@@ -388,6 +388,7 @@ async fn trial_balance(
         .unwrap_or_else(|| "USD".into());
     let rows: Vec<TrialBalanceRow> = sqlx::query_as(
         "SELECT l.account, \
+                $2::TEXT AS currency, \
                 COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.amount_units ELSE 0 END), 0)::BIGINT AS debit_minor, \
                 COALESCE(SUM(CASE WHEN l.side = 'credit' THEN l.amount_units ELSE 0 END), 0)::BIGINT AS credit_minor, \
                 COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.amount_units ELSE -l.amount_units END), 0)::BIGINT AS balance_minor \
@@ -403,7 +404,9 @@ async fn trial_balance(
     .unwrap_or_default();
     let balanced = rows
         .iter()
-        .all(|r| r.debit_minor == r.credit_minor || r.balance_minor != 0);
+        .map(|r| r.debit_minor - r.credit_minor)
+        .sum::<i64>()
+        == 0;
     Json(TrialBalanceResponse {
         currency,
         balanced,
