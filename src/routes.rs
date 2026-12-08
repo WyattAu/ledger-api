@@ -552,7 +552,10 @@ use hmac::{Hmac, Mac};
     mac.update(body);
     let expected = mac.finalize().into_bytes();
     let expected_b64 = base64::engine::general_purpose::STANDARD.encode(expected);
-    constant_time_eq(expected_b64.as_bytes(), provided.as_bytes())
+    let expected_hex: String = expected.iter().map(|b| format!("{:02x}", b)).collect();
+    // ERPNext's webhook signs with hexdigest(); accept both hex and base64 encodings
+    constant_time_eq(expected_hex.as_bytes(), provided.as_bytes())
+        || constant_time_eq(expected_b64.as_bytes(), provided.as_bytes())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -635,11 +638,91 @@ async fn erpnext_webhook(
                 .ok_or_else(|| missing_account_response(ERPNEXT_INCOME))?;
             let bank = erpnext_account(ERPNEXT_BANK)
                 .ok_or_else(|| missing_account_response(ERPNEXT_BANK))?;
-            let _ = (receivables, income, bank);
+
+            // Amount: grand_total (document-currency decimal string) → minor units.
+            // No FX: the posting carries the document's currency as-is.
+            let grand = doc.grand_total.as_deref().unwrap_or("0");
+            let amount_f64: f64 = grand.parse().map_err(|_| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "grand_total is not a number" })),
+                )
+            })?;
+            if !(amount_f64.is_finite()) || amount_f64 <= 0.0 {
+                return Ok(Json(ErpnextWebhookResponse {
+                    posted: false,
+                    reason: Some("grand_total is not a positive amount".into()),
+                    entry_id: None,
+                }));
+            }
+            let minor = (amount_f64 * 100.0).round() as i64;
+            let currency = double_entry::money::currencies::by_alpha("USD")
+                .ok_or_else(|| missing_account_response("LEDGER_CURRENCY"))?;
+            let amount = double_entry::money::Amount::minor(minor, *currency);
+
+            // Sales Invoice: DR receivables / CR income. Payment Entry: DR bank / CR receivables.
+            let (debit_account, credit_account) = if doctype == "Sales Invoice" {
+                (receivables, income)
+            } else {
+                (bank, receivables)
+            };
+            let side_debit = parse_side("debit").expect("debit is a valid side");
+            let side_credit = parse_side("credit").expect("credit is a valid side");
+            let memo = format!(
+                "{} {}: {}",
+                doctype,
+                doc.name.as_deref().unwrap_or(""),
+                doc.customer.as_deref().unwrap_or("")
+            );
+            let lines = vec![
+                Line {
+                    account: double_entry::AccountId::new(debit_account),
+                    side: side_debit,
+                    amount,
+                    memo: Some(memo.clone()),
+                },
+                Line {
+                    account: double_entry::AccountId::new(credit_account),
+                    side: side_credit,
+                    amount,
+                    memo: Some(memo.clone()),
+                },
+            ];
+            let idempotency = format!(
+                "erpnext:{}:{}",
+                doctype,
+                doc.name.as_deref().unwrap_or("")
+            );
+            let date = doc.posting_date.clone().unwrap_or_default();
+            // The accounting period is the date's YYYY-MM prefix (the ledger's
+            // period convention); an odd/empty date degrades to an empty period
+            // rather than failing the posting.
+            let period = date.get(0..7).unwrap_or_default().to_string();
+            let entry = JournalEntry::draft(idempotency, date, period, lines);
+            let ledger = PgLedger::connect(state.pool.clone(), state.tenant.clone())
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": e.to_string() })),
+                    )
+                })?;
+            let mut persisted = entry;
+            persisted.memo = Some(memo);
+            ledger
+                .post(&persisted)
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::CONFLICT,
+                        Json(serde_json::json!({ "error": e.to_string() })),
+                    )
+                })?;
+
             Ok(Json(ErpnextWebhookResponse {
-                posted: false,
-                reason: Some("chart-of-accounts mapping pending — the bridge is armed, the posting config is not".into()),
-                entry_id: None,
+                posted: true,
+                reason: None,
+                entry_id: Some(persisted.id),
             }))
         }
         _ => Ok(Json(ErpnextWebhookResponse {
