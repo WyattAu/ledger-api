@@ -1,10 +1,10 @@
 # ledger-api
 
-> . Part of the WyattAu estate: https://wyattsnotes.wyattau.com
+> HTTP API over the WyattAu accounting estate — ledger, reconciliation, reports, tax, all from the released crates. Part of the WyattAu estate: https://wyattsnotes.wyattau.com
 
 ## Crates
 
-- [accounting-api](https://docs.rs/accounting-api): v?, 
+- [accounting-api](https://docs.rs/accounting-api): v0.1.2, HTTP API over the WyattAu accounting estate — ledger, reconciliation, reports, tax, all from the released crates
 
 ## Docs
 
