@@ -1,0 +1,17 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # CI-CORE C1: the estate's shared gate matrix (this repo had no ci.yml).
+    uses: WyattAu/engineering-standards/.github/workflows/rust-kit.yml@kit-v1
