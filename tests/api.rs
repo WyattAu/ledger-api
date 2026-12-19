@@ -8,11 +8,10 @@
     clippy::indexing_slicing
 )]
 
+use accounting_api::{AppState, SharedState};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use accounting_api::{AppState, SharedState};
 use tower::ServiceExt;
-use http_body_util::BodyExt;
 
 fn router(state: AppState) -> axum::Router {
     accounting_api::routes::router(state)
@@ -114,20 +113,27 @@ async fn reconcile_surfaces_matches_and_ambiguity() {
 // the honest no-PG behavior.
 // ---------------------------------------------------------------------------
 
-async fn post_json(app: axum::Router, uri: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
-    let response = app.oneshot(
-        Request::builder()
-            .method("POST")
-            .uri(uri)
-            .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_string(&body).unwrap()))
-            .unwrap(),
-    )
-    .await
-    .expect("request");
+async fn post_json(
+    app: axum::Router,
+    uri: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_string(&body).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .expect("request");
     let status = response.status();
     let body = response.into_body();
-    let bytes = axum::body::to_bytes(body, 1_000_000).await.unwrap_or_default();
+    let bytes = axum::body::to_bytes(body, 1_000_000)
+        .await
+        .unwrap_or_default();
     let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
     (status, json)
 }
@@ -190,7 +196,12 @@ async fn postings_reject_unknown_currency() {
 async fn aging_without_account_is_empty() {
     let app = router(make_state());
     let response = app
-        .oneshot(Request::builder().uri("/aging").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/aging")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .expect("request");
     assert_eq!(response.status(), StatusCode::OK);
@@ -265,4 +276,22 @@ async fn erpnext_webhook_ignores_unknown_doctype() {
             || response.status() == StatusCode::UNAUTHORIZED
             || response.status() == StatusCode::OK
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn runtime_metrics_line_exposes_process_gauges() {
+    // /proc/self/{status,stat} always exist on Linux; PSI and cgroupfs
+    // may be absent in a container, so only the always-readable sources
+    // are asserted. Absent sources are omitted by design (L-1).
+    let line = accounting_api::runtime_metrics::sample_line();
+    assert!(line.contains("ledger_process_rss_kb"), "line: {line}");
+    assert!(
+        line.contains("ledger_process_page_faults_minor"),
+        "line: {line}"
+    );
+    // No gauge is ever emitted without a name=value body.
+    for pair in line.split(' ') {
+        assert!(pair.contains('='), "malformed pair: {pair}");
+    }
 }

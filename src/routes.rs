@@ -298,7 +298,6 @@ fn parse_side(s: &str) -> Option<Side> {
     }
 }
 
-
 /// POST /postings — persist a journal entry.
 async fn post_entry(
     State(state): State<SharedState>,
@@ -343,15 +342,12 @@ async fn post_entry(
                 Json(serde_json::json!({ "error": e.to_string() })),
             )
         })?;
-    let _rows = ledger
-        .post(&persisted)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({ "error": e.to_string() })),
-            )
-        })?;
+    let _rows = ledger.post(&persisted).await.map_err(|e| {
+        (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
 
     Ok(Json(PostResponse {
         entry_id: persisted.id,
@@ -466,9 +462,8 @@ async fn aging(
     let mut total = 0i64;
     for (date, amount) in &rows {
         let d = parse_date(date).unwrap_or_else(|| {
-            chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or_else(|| {
-                chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap_or_default()
-            })
+            chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+                .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap_or_default())
         });
         let age = (today - d).num_days().max(0);
         let idx = usize::from(age > 30) + usize::from(age > 60) + usize::from(age > 90);
@@ -512,14 +507,12 @@ async fn verify_chain(
                 Json(serde_json::json!({ "error": e.to_string() })),
             )
         })?;
-    let verification: ChainVerification = ledger_pg::verify_chain(&ledger)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": e.to_string() })),
-            )
-        })?;
+    let verification: ChainVerification = ledger_pg::verify_chain(&ledger).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
     let verified = verification.broken_at.is_none();
     let breaks = verification
         .broken_at
@@ -546,9 +539,12 @@ const ERPNEXT_BANK: &str = "ERPNEXT_BANK_ACCOUNT";
 /// The HMAC-SHA256/base64 signature ERPNext sends, verified constant-time.
 fn verify_erpnext_signature(secret: &str, body: &[u8], provided: &str) -> bool {
     use base64::Engine as _;
-use hmac::{Hmac, Mac};
-    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(secret.as_bytes())
-        .expect("HMAC accepts any key length");
+    use hmac::{Hmac, Mac};
+    let Ok(mut mac) = <Hmac<sha2::Sha256> as Mac>::new_from_slice(secret.as_bytes()) else {
+        // HMAC accepts keys of any length, so this arm is unreachable in
+        // practice; a bad key must still never panic the request path.
+        return false;
+    };
     mac.update(body);
     let expected = mac.finalize().into_bytes();
     let expected_b64 = base64::engine::general_purpose::STANDARD.encode(expected);
@@ -666,8 +662,10 @@ async fn erpnext_webhook(
             } else {
                 (bank, receivables)
             };
-            let side_debit = parse_side("debit").expect("debit is a valid side");
-            let side_credit = parse_side("credit").expect("credit is a valid side");
+            // The sides are known constants; use the enum values directly
+            // so the request path carries no expect().
+            let side_debit = Side::Debit;
+            let side_credit = Side::Credit;
             let memo = format!(
                 "{} {}: {}",
                 doctype,
@@ -688,11 +686,7 @@ async fn erpnext_webhook(
                     memo: Some(memo.clone()),
                 },
             ];
-            let idempotency = format!(
-                "erpnext:{}:{}",
-                doctype,
-                doc.name.as_deref().unwrap_or("")
-            );
+            let idempotency = format!("erpnext:{}:{}", doctype, doc.name.as_deref().unwrap_or(""));
             let date = doc.posting_date.clone().unwrap_or_default();
             // The accounting period is the date's YYYY-MM prefix (the ledger's
             // period convention); an odd/empty date degrades to an empty period
@@ -709,15 +703,12 @@ async fn erpnext_webhook(
                 })?;
             let mut persisted = entry;
             persisted.memo = Some(memo);
-            ledger
-                .post(&persisted)
-                .await
-                .map_err(|e| {
-                    (
-                        StatusCode::CONFLICT,
-                        Json(serde_json::json!({ "error": e.to_string() })),
-                    )
-                })?;
+            ledger.post(&persisted).await.map_err(|e| {
+                (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({ "error": e.to_string() })),
+                )
+            })?;
 
             Ok(Json(ErpnextWebhookResponse {
                 posted: true,
@@ -736,6 +727,8 @@ async fn erpnext_webhook(
 fn missing_account_response(var: &str) -> (StatusCode, Json<serde_json::Value>) {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({ "error": format!("{var} not configured — refusing to post into a misconfigured chart") })),
+        Json(
+            serde_json::json!({ "error": format!("{var} not configured — refusing to post into a misconfigured chart") }),
+        ),
     )
 }

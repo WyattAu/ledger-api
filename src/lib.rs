@@ -23,6 +23,7 @@
 //! so a restart is safe.
 
 pub mod routes;
+pub mod runtime_metrics;
 
 pub use routes::router;
 

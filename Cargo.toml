@@ -23,8 +23,12 @@ vat-mtd = "=0.1.7"
 recon-kit = "=0.2.0"
 sales-tax = "=0.2.1"
 vat-rules = "=0.1.1"
+rt-proc = "=0.1.0"    # estate rt-kit: typed procfs readers (RSS/PSS, faults)
+rt-perf = "=0.1.0"    # estate rt-kit: pressure (PSI) and cgroup throttling readers
 axum = { version = "0.8", features = ["json"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "derive"] }
