@@ -9,8 +9,12 @@
 
 use std::time::Duration;
 
+use obs_export::{MetricPoint, prometheus_text};
 use rt_perf::{CgroupThrottle, Psi};
 use rt_proc::{PageFaults, Pss, Rss};
+
+/// The tracing target carrying the Prometheus text exposition.
+pub const PROMETHEUS_TARGET: &str = "runtime_metrics_prometheus";
 
 /// How often the sampler emits a line. Procfs reads are cheap
 /// (`smaps_rollup` is the only non-trivial one).
@@ -169,6 +173,21 @@ impl RuntimeSample {
             .collect::<Vec<_>>()
             .join(" ")
     }
+
+    /// The present gauges as Prometheus metric points, in log-line order.
+    fn points(self) -> Vec<MetricPoint> {
+        self.gauges()
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|v| MetricPoint::gauge(name, v)))
+            .collect()
+    }
+
+    /// Render the present gauges as Prometheus text exposition. An absent
+    /// source contributes no sample, exactly like the log line.
+    #[must_use]
+    fn prometheus_line(self) -> String {
+        prometheus_text(&self.points())
+    }
 }
 
 /// One live sample rendered as the log line; empty when nothing is
@@ -178,12 +197,25 @@ pub fn sample_line() -> String {
     RuntimeSample::read().log_line()
 }
 
-/// Emit one sample as a `runtime_metrics` tracing line. An empty sample
-/// emits nothing at all.
+/// One live sample rendered as Prometheus text; empty when nothing is
+/// readable.
+#[must_use]
+pub fn prometheus_line() -> String {
+    RuntimeSample::read().prometheus_line()
+}
+
+/// Emit one sample: the `runtime_metrics` log line and the
+/// `runtime_metrics_prometheus` text exposition. An empty sample emits
+/// nothing at all.
 fn sample_once() {
-    let line = sample_line();
+    let sample = RuntimeSample::read();
+    let line = sample.log_line();
     if !line.is_empty() {
         tracing::info!(target: "runtime_metrics", "{}", line);
+    }
+    let text = sample.prometheus_line();
+    if !text.is_empty() {
+        tracing::info!(target: PROMETHEUS_TARGET, "{}", text);
     }
 }
 
@@ -303,5 +335,45 @@ mod tests {
             "{partial}"
         );
         assert!(!partial.contains("ledger_cgroup_cpu_periods"), "{partial}");
+    }
+
+    #[test]
+    fn prometheus_text_renders_present_gauges() {
+        let text = RuntimeSample::parse(full_sources()).prometheus_line();
+        assert!(
+            text.contains("# TYPE ledger_process_rss_kb gauge"),
+            "{text}"
+        );
+        assert!(text.contains("ledger_process_rss_kb 18432"), "{text}");
+        assert!(text.contains("ledger_process_uss_kb 5120"), "{text}");
+        assert!(
+            text.contains("ledger_process_page_faults_major 7"),
+            "{text}"
+        );
+        assert!(
+            text.contains("ledger_psi_cpu_some_avg10_percent 1.25"),
+            "{text}"
+        );
+        assert!(
+            text.contains("ledger_cgroup_cpu_throttled_usec 500"),
+            "{text}"
+        );
+        assert!(text.ends_with('\n'), "{text}");
+
+        // An absent source contributes no sample, never a zero.
+        let partial = RuntimeSample::parse(RuntimeSources {
+            status: Some(STATUS),
+            ..RuntimeSources::default()
+        })
+        .prometheus_line();
+        assert!(partial.contains("ledger_process_rss_kb 18432"), "{partial}");
+        assert!(
+            !partial.contains("ledger_psi_cpu_some_avg10_percent"),
+            "{partial}"
+        );
+        assert_eq!(
+            RuntimeSample::parse(RuntimeSources::default()).prometheus_line(),
+            ""
+        );
     }
 }

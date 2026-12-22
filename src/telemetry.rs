@@ -1,0 +1,156 @@
+//! Request journey spans exported as OTLP-JSON (obs-export 0.1.0).
+//!
+//! Transport-free by design: obs-export encodes, it never sends. One
+//! OTLP-JSON `ResourceSpans` line per request goes to the `journey_export`
+//! tracing target, which is the service log; a transport adapter outside
+//! this service consumes it. There is no network exporter here.
+//!
+//! # Boundaries
+//!
+//! The handlers are the request boundary this service owns: axum has
+//! already queued and routed the request when a handler runs, so the
+//! handler entry is both the enqueue mark and the service start, and the
+//! handler return is the done mark. Queue wait is therefore measured as
+//! zero rather than imputed, and the service phase carries the request.
+
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use obs_export::{TraceId, export_journey};
+use obs_journey::Span;
+
+/// The tracing target carrying one OTLP-JSON journey line per request.
+pub const JOURNEY_TARGET: &str = "journey_export";
+
+/// Process start: the epoch for the monotonic nanosecond marks.
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// Monotonic nanoseconds since [`epoch`], saturating at [`u64::MAX`].
+fn now_ns() -> u64 {
+    u64::try_from(epoch().elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// The next interned span identity; `0` is never handed out (OTLP
+/// reserves the all-zero span id).
+fn next_span_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// One request's journey span, exported when the handler returns.
+///
+/// Enter at the top of a handler; the drop at the end of the handler
+/// records the done mark and writes the OTLP-JSON line.
+pub struct RequestJourney {
+    span: Span,
+}
+
+impl RequestJourney {
+    /// Start the journey at a handler boundary.
+    #[must_use]
+    pub fn enter() -> Self {
+        let id = next_span_id();
+        let enqueue_ns = now_ns();
+        Self {
+            span: Span::new(id, Some(enqueue_ns), Some(enqueue_ns), None),
+        }
+    }
+}
+
+impl Drop for RequestJourney {
+    fn drop(&mut self) {
+        self.span.done_ns = Some(now_ns());
+        if let Some(json) = export_span(self.span) {
+            tracing::info!(target: JOURNEY_TARGET, "{}", json);
+        }
+    }
+}
+
+/// Export one span's journey as one compact OTLP-JSON `ResourceSpans`.
+///
+/// The trace identity is the span identity, so a request's export is
+/// self-contained, and the same span always serializes to the same bytes
+/// (obs-export sorts spans and attribute keys).
+#[must_use]
+pub fn export_span(span: Span) -> Option<String> {
+    export_journey(&[span], TraceId::from_u64(span.id))
+        .to_json()
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use obs_journey::span_read;
+
+    /// One complete span: enqueue 100, service start 150, done 400.
+    fn span() -> Span {
+        Span::complete(7, 100, 150, 400)
+    }
+
+    #[test]
+    fn split_parity_holds() {
+        let read = span_read(span());
+        let queue = read.queue_ns.unwrap_or(0);
+        let service = read.service_ns.unwrap_or(0);
+        let total = read.total_ns.unwrap_or(0);
+        assert_eq!(queue, 50);
+        assert_eq!(service, 250);
+        assert_eq!(queue + service, total);
+        assert_eq!(total, 300);
+    }
+
+    #[test]
+    fn otlp_json_snapshot_is_deterministic() {
+        let first = export_span(span()).unwrap_or_default();
+        let second = export_span(span()).unwrap_or_default();
+        assert_eq!(first, second, "same span must serialize to same bytes");
+        assert_eq!(first, OTLP_SNAPSHOT);
+    }
+
+    #[test]
+    fn otlp_json_keeps_field_and_attribute_order() {
+        let json = export_span(span()).unwrap_or_default();
+        let order = [
+            "\"resource\"",
+            "\"scopeSpans\"",
+            "\"traceId\"",
+            "\"spanId\"",
+            "\"name\":\"span.7\"",
+            "\"startTimeUnixNano\"",
+            "\"endTimeUnixNano\"",
+            "\"attributes\":[{\"key\":\"obs.queue_ns\"",
+            "\"status\"",
+        ];
+        let mut last = 0;
+        for field in order {
+            let at = json.find(field).expect("field present");
+            assert!(at >= last, "{field} out of order: {json}");
+            last = at;
+        }
+        let attrs = [
+            "obs.queue_ns",
+            "obs.regressed",
+            "obs.service_ns",
+            "obs.split",
+            "obs.total_ns",
+        ];
+        let mut last = 0;
+        for attr in attrs {
+            let at = json.find(attr).expect("attribute present");
+            assert!(at >= last, "{attr} out of order: {json}");
+            last = at;
+        }
+    }
+
+    /// Compact OTLP-JSON for [`span`], generated by obs-export 0.1.0.
+    /// Field order is OTLP/JSON (traceId, spanId, name, times, attributes,
+    /// status), attribute keys are sorted, and 64-bit integers are
+    /// decimal strings.
+    const OTLP_SNAPSHOT: &str = "{\"resource\":{\"attributes\":[{\"key\":\"obs.journey.queue_count\",\"value\":{\"intValue\":\"1\"}},{\"key\":\"obs.journey.regressed\",\"value\":{\"intValue\":\"0\"}},{\"key\":\"obs.journey.service_count\",\"value\":{\"intValue\":\"1\"}},{\"key\":\"obs.journey.spans\",\"value\":{\"intValue\":\"1\"}},{\"key\":\"obs.journey.splittable\",\"value\":{\"intValue\":\"1\"}},{\"key\":\"obs.journey.tier\",\"value\":{\"stringValue\":\"under_sampled\"}},{\"key\":\"obs.journey.total_count\",\"value\":{\"intValue\":\"1\"}},{\"key\":\"obs.journey.unsplittable\",\"value\":{\"intValue\":\"0\"}},{\"key\":\"service.name\",\"value\":{\"stringValue\":\"obs-journey\"}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"obs-export\",\"version\":\"0.1.0\"},\"spans\":[{\"traceId\":\"00000000000000000000000000000007\",\"spanId\":\"0000000000000007\",\"name\":\"span.7\",\"startTimeUnixNano\":\"100\",\"endTimeUnixNano\":\"400\",\"attributes\":[{\"key\":\"obs.queue_ns\",\"value\":{\"intValue\":\"50\"}},{\"key\":\"obs.regressed\",\"value\":{\"boolValue\":false}},{\"key\":\"obs.service_ns\",\"value\":{\"intValue\":\"250\"}},{\"key\":\"obs.split\",\"value\":{\"stringValue\":\"exact\"}},{\"key\":\"obs.total_ns\",\"value\":{\"intValue\":\"300\"}}],\"status\":{\"code\":0}}]}]}";
+}

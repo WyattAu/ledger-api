@@ -13,6 +13,7 @@ use crate::SharedState;
 
 /// The health check, so the embedder's load balancer has something to probe.
 pub async fn health() -> &'static str {
+    let _journey = crate::telemetry::RequestJourney::enter();
     "ok"
 }
 
@@ -29,6 +30,7 @@ async fn account_balance(
     State(state): State<SharedState>,
     Path((account, currency)): Path<(String, String)>,
 ) -> Json<BalanceResponse> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     let (balance,): (i64,) = sqlx::query_as(
         "SELECT COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.amount_units ELSE -l.amount_units END), 0)::BIGINT \
          FROM ledger_lines l \
@@ -96,6 +98,7 @@ async fn reconcile(
     State(_state): State<SharedState>,
     Json(request): Json<ReconcileRequest>,
 ) -> Json<ReconcileResponse> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     let lines: Vec<recon_kit::StatementLine> = request
         .lines
         .iter()
@@ -184,6 +187,7 @@ pub struct SalesTaxRate {
 
 /// POST /sales-tax/compute — nexus-gated, jurisdiction-stacked US sales tax.
 async fn compute_sales_tax(Json(request): Json<SalesTaxRequest>) -> Json<serde_json::Value> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     let lines: Vec<sales_tax::SaleLine> = request
         .lines
         .iter()
@@ -303,6 +307,7 @@ async fn post_entry(
     State(state): State<SharedState>,
     Json(request): Json<PostRequest>,
 ) -> Result<Json<PostResponse>, (StatusCode, Json<serde_json::Value>)> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     let bad = |msg: &str| {
         (
             StatusCode::BAD_REQUEST,
@@ -378,6 +383,7 @@ async fn trial_balance(
     State(state): State<SharedState>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Json<TrialBalanceResponse> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     let currency = params
         .get("currency")
         .cloned()
@@ -431,6 +437,7 @@ async fn aging(
     State(state): State<SharedState>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Json<AgingResponse> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     let account = params.get("account").cloned().unwrap_or_default();
     let currency = params
         .get("currency")
@@ -499,6 +506,7 @@ pub struct ChainResponse {
 async fn verify_chain(
     State(state): State<SharedState>,
 ) -> Result<Json<ChainResponse>, (StatusCode, Json<serde_json::Value>)> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     let ledger = PgLedger::connect(state.pool.clone(), state.tenant.clone())
         .await
         .map_err(|e| {
@@ -597,6 +605,7 @@ async fn erpnext_webhook(
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Json<ErpnextWebhookResponse>, (StatusCode, Json<serde_json::Value>)> {
+    let _journey = crate::telemetry::RequestJourney::enter();
     use std::io::Write as _;
     let _ = std::io::stderr().flush();
     let secret = std::env::var("ERPNEXT_WEBHOOK_SECRET").unwrap_or_default();

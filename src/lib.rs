@@ -24,6 +24,7 @@
 
 pub mod routes;
 pub mod runtime_metrics;
+pub mod telemetry;
 
 pub use routes::router;
 

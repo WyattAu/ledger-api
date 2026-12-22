@@ -13,6 +13,8 @@ dependencies = [
  "hmac",
  "http-body-util",
  "ledger-pg",
+ "obs-export",
+ "obs-journey",
  "recon-kit",
  "report-kit",
  "rt-perf",
@@ -31,6 +33,15 @@ dependencies = [
  "vat-mtd",
  "vat-return",
  "vat-rules",
+]
+
+[[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -287,6 +298,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56a8b69418f349404539d7ad2c577912a9d3ef713a5cf834e26fecfdfbcc9732"
 
 [[package]]
+name = "ds-ring"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0106e13ce5e6a040e6aa39fe7a7f44a7073198b1f373a0cb499e3c9fefda71b"
+dependencies = [
+ "loom",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -410,6 +430,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "564522ff2c405a556b68b72c7876703ff14b4264fc3defae7a9559c68943b382"
 dependencies = [
  "vat-rules",
+]
+
+[[package]]
+name = "generator"
+version = "0.8.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1be81b31c9ce4caf7f3178eeb90662bb1864d3ad363ec6bdada3201adff19c37"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "log",
+ "rustversion",
+ "windows-link",
+ "windows-result",
 ]
 
 [[package]]
@@ -811,6 +846,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
+name = "loom"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1611ddbf89dc6ae42cfbd51fc207836140130257646eab8d6d2fb16577db2d2"
+dependencies = [
+ "cfg-if",
+ "generator",
+ "scoped-tls",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "matchers"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
+dependencies = [
+ "regex-automata",
+]
+
+[[package]]
 name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -868,6 +925,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-export"
+version = "0.1.0"
+source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+dependencies = [
+ "obs-journey",
+ "obs-sample",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "obs-journey"
+version = "0.1.0"
+source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+dependencies = [
+ "obs-sample",
+ "obs-window",
+]
+
+[[package]]
+name = "obs-sample"
+version = "0.1.0"
+source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+dependencies = [
+ "ds-ring",
+ "percentile-kit",
+]
+
+[[package]]
+name = "obs-window"
+version = "0.1.0"
+source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+dependencies = [
+ "obs-sample",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -907,6 +1001,12 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "percentile-kit"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e7282305bdca90ee9fbd006c2c9feaba674937f8ed6700e8ccb8bb20c8ad53f"
 
 [[package]]
 name = "pin-project-lite"
@@ -1017,6 +1117,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-automata"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
 name = "report-kit"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1118,6 +1235,12 @@ dependencies = [
  "fx-kit",
  "vat-rules",
 ]
+
+[[package]]
+name = "scoped-tls"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
 name = "scopeguard"
@@ -1600,10 +1723,14 @@ version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
+ "matchers",
  "nu-ansi-term",
+ "once_cell",
+ "regex-automata",
  "sharded-slab",
  "smallvec",
  "thread_local",
+ "tracing",
  "tracing-core",
  "tracing-log",
 ]
