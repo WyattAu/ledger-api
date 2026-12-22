@@ -458,8 +458,7 @@ async fn aging(
     .await
     .unwrap_or_default();
 
-    let today = chrono::Utc::now().date_naive();
-    let parse_date = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok();
+    let today = api_today();
     let mut buckets = [
         ("0-30", 0i64),
         ("31-60", 0i64),
@@ -468,11 +467,8 @@ async fn aging(
     ];
     let mut total = 0i64;
     for (date, amount) in &rows {
-        let d = parse_date(date).unwrap_or_else(|| {
-            chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
-                .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap_or_default())
-        });
-        let age = (today - d).num_days().max(0);
+        let d = parse_api_date(date).unwrap_or_else(api_fallback_date);
+        let age = api_age_days(today, d).max(0);
         let idx = usize::from(age > 30) + usize::from(age > 60) + usize::from(age > 90);
         if let Some(b) = buckets.get_mut(idx) {
             b.1 += amount;
@@ -491,6 +487,82 @@ async fn aging(
             .collect(),
         total_minor: total,
     })
+}
+
+// --- dual-run chrono/jiff date surface (CHRONO-JIFF-DUALRUN.md) ---
+//
+// The aging handler is the only date reader in the API: it parses the
+// `YYYY-MM-DD` strings its own SQL emits, computes an age in days against
+// today, and buckets it. These four helpers isolate exactly those reads so
+// the differential test can pin them. chrono is the default arm; the `jiff`
+// feature swaps the arm without touching the handler.
+
+/// The civil date type of the API's date surface: chrono by default,
+/// jiff's civil date when the `jiff` feature is enabled (dual run).
+#[cfg(not(feature = "jiff"))]
+pub type ApiDate = chrono::NaiveDate;
+/// The civil date type of the API's date surface when the `jiff` feature
+/// is enabled.
+#[cfg(feature = "jiff")]
+pub type ApiDate = jiff::civil::Date;
+
+/// Today's date in UTC, in the active date type.
+#[cfg(not(feature = "jiff"))]
+#[must_use]
+pub fn api_today() -> ApiDate {
+    chrono::Utc::now().date_naive()
+}
+
+/// Today's date in UTC, in the active date type (jiff arm of the dual run).
+#[cfg(feature = "jiff")]
+#[must_use]
+pub fn api_today() -> ApiDate {
+    jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date()
+}
+
+/// Parses a `YYYY-MM-DD` date, the format the aging query emits.
+#[cfg(not(feature = "jiff"))]
+#[must_use]
+pub fn parse_api_date(s: &str) -> Option<ApiDate> {
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+}
+
+/// Parses a `YYYY-MM-DD` date (jiff arm of the dual run).
+#[cfg(feature = "jiff")]
+#[must_use]
+pub fn parse_api_date(s: &str) -> Option<ApiDate> {
+    s.parse().ok()
+}
+
+/// Days from `date` to `today` (negative when `date` is in the future).
+#[cfg(not(feature = "jiff"))]
+#[must_use]
+pub fn api_age_days(today: ApiDate, date: ApiDate) -> i64 {
+    (today - date).num_days()
+}
+
+/// Days from `date` to `today` (jiff arm of the dual run).
+#[cfg(feature = "jiff")]
+#[must_use]
+pub fn api_age_days(today: ApiDate, date: ApiDate) -> i64 {
+    today.duration_since(date).as_secs() / 86_400
+}
+
+/// The date an unparseable row falls back to: the epoch, as before the
+/// dual run.
+#[cfg(not(feature = "jiff"))]
+#[must_use]
+pub fn api_fallback_date() -> ApiDate {
+    chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(chrono::NaiveDate::MIN)
+}
+
+/// The date an unparseable row falls back to (jiff arm of the dual run).
+#[cfg(feature = "jiff")]
+#[must_use]
+pub fn api_fallback_date() -> ApiDate {
+    jiff::civil::Date::new(1970, 1, 1).unwrap_or(jiff::civil::Date::MIN)
 }
 
 #[derive(Debug, Serialize)]
