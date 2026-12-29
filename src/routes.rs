@@ -328,6 +328,7 @@ async fn post_entry(
             side,
             amount,
             memo: l.memo.clone(),
+            product: None,
         });
     }
     let id = request
@@ -759,12 +760,14 @@ async fn erpnext_webhook(
                     side: side_debit,
                     amount,
                     memo: Some(memo.clone()),
+                    product: None,
                 },
                 Line {
                     account: double_entry::AccountId::new(credit_account),
                     side: side_credit,
                     amount,
                     memo: Some(memo.clone()),
+                    product: None,
                 },
             ];
             let idempotency = format!("erpnext:{}:{}", doctype, doc.name.as_deref().unwrap_or(""));
