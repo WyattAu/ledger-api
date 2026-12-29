@@ -33,9 +33,7 @@ vat-rules = "=0.1.1"
 rt-proc = "=0.1.0"    # estate rt-kit: typed procfs readers (RSS/PSS, faults)
 rt-perf = "=0.1.0"    # estate rt-kit: pressure (PSI) and cgroup throttling readers
 obs-journey = "=0.1.0" # estate obs plane: journey span record (enqueue/service/done)
-# obs-export 0.1.0 is not on crates.io yet (index 404, 2026-12-22): pin the
-# exact obs-kit commit that carries it. Replace with "=0.1.0" once published.
-obs-export = { git = "https://github.com/WyattAu/obs-kit", rev = "da76b07e0c27d6bccba1723278a1483002ed42a3" }
+obs-export = "=0.1.0" # estate obs plane: OTLP-JSON spans + Prometheus text metrics (crates.io since 2026-12-22, same content as the former rev pin)
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tracing = "0.1"
@@ -44,11 +42,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "derive"] }
 tower-http = { version = "0.6", features = ["trace"] }
-
-# obs-export above resolves obs-journey from the same git checkout; patch
-# the registry pin to that source so `Span` is one type, not two.
-[patch.crates-io]
-obs-journey = { git = "https://github.com/WyattAu/obs-kit", rev = "da76b07e0c27d6bccba1723278a1483002ed42a3" }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

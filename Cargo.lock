@@ -980,7 +980,8 @@ dependencies = [
 [[package]]
 name = "obs-export"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d3950fff0db39717a3f9854966d542397462593a1f5fbcd4b9c1336f594cb33"
 dependencies = [
  "obs-journey",
  "obs-sample",
@@ -991,7 +992,8 @@ dependencies = [
 [[package]]
 name = "obs-journey"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ab8abe7a8dbbe0100b5c1ff1f2919aab5e8aff8fcefbcbb136bb93623f9cd3a"
 dependencies = [
  "obs-sample",
  "obs-window",
@@ -1000,7 +1002,8 @@ dependencies = [
 [[package]]
 name = "obs-sample"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d7103bb23ac23a4a9ff9887916db30137986c8f6345ddd3941e01da478f39dc"
 dependencies = [
  "ds-ring",
  "percentile-kit",
@@ -1009,7 +1012,8 @@ dependencies = [
 [[package]]
 name = "obs-window"
 version = "0.1.0"
-source = "git+https://github.com/WyattAu/obs-kit?rev=da76b07e0c27d6bccba1723278a1483002ed42a3#da76b07e0c27d6bccba1723278a1483002ed42a3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ce75f41f4c1a9af4f7633cfb0d1b1d517ff365da701a39c21bbb4ebcdabbdae"
 dependencies = [
  "obs-sample",
 ]
