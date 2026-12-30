@@ -490,32 +490,17 @@ async fn aging(
     })
 }
 
-// --- dual-run chrono/jiff date surface (CHRONO-JIFF-DUALRUN.md) ---
+// --- API date surface (CHRONO-JIFF-DUALRUN.md deletion) ---
 //
 // The aging handler is the only date reader in the API: it parses the
 // `YYYY-MM-DD` strings its own SQL emits, computes an age in days against
-// today, and buckets it. These four helpers isolate exactly those reads so
-// the differential test can pin them. chrono is the default arm; the `jiff`
-// feature swaps the arm without touching the handler.
+// today, and buckets it. jiff is the only engine; the chrono arm and the
+// dual-run differential harness are retired (RUSTSEC-2026-0543).
 
-/// The civil date type of the API's date surface: chrono by default,
-/// jiff's civil date when the `jiff` feature is enabled (dual run).
-#[cfg(not(feature = "jiff"))]
-pub type ApiDate = chrono::NaiveDate;
-/// The civil date type of the API's date surface when the `jiff` feature
-/// is enabled.
-#[cfg(feature = "jiff")]
+/// The civil date type of the API's date surface.
 pub type ApiDate = jiff::civil::Date;
 
-/// Today's date in UTC, in the active date type.
-#[cfg(not(feature = "jiff"))]
-#[must_use]
-pub fn api_today() -> ApiDate {
-    chrono::Utc::now().date_naive()
-}
-
-/// Today's date in UTC, in the active date type (jiff arm of the dual run).
-#[cfg(feature = "jiff")]
+/// Today's date in UTC.
 #[must_use]
 pub fn api_today() -> ApiDate {
     jiff::Timestamp::now()
@@ -524,28 +509,12 @@ pub fn api_today() -> ApiDate {
 }
 
 /// Parses a `YYYY-MM-DD` date, the format the aging query emits.
-#[cfg(not(feature = "jiff"))]
-#[must_use]
-pub fn parse_api_date(s: &str) -> Option<ApiDate> {
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
-}
-
-/// Parses a `YYYY-MM-DD` date (jiff arm of the dual run).
-#[cfg(feature = "jiff")]
 #[must_use]
 pub fn parse_api_date(s: &str) -> Option<ApiDate> {
     s.parse().ok()
 }
 
 /// Days from `date` to `today` (negative when `date` is in the future).
-#[cfg(not(feature = "jiff"))]
-#[must_use]
-pub fn api_age_days(today: ApiDate, date: ApiDate) -> i64 {
-    (today - date).num_days()
-}
-
-/// Days from `date` to `today` (jiff arm of the dual run).
-#[cfg(feature = "jiff")]
 #[must_use]
 pub fn api_age_days(today: ApiDate, date: ApiDate) -> i64 {
     today.duration_since(date).as_secs() / 86_400
@@ -553,14 +522,6 @@ pub fn api_age_days(today: ApiDate, date: ApiDate) -> i64 {
 
 /// The date an unparseable row falls back to: the epoch, as before the
 /// dual run.
-#[cfg(not(feature = "jiff"))]
-#[must_use]
-pub fn api_fallback_date() -> ApiDate {
-    chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(chrono::NaiveDate::MIN)
-}
-
-/// The date an unparseable row falls back to (jiff arm of the dual run).
-#[cfg(feature = "jiff")]
 #[must_use]
 pub fn api_fallback_date() -> ApiDate {
     jiff::civil::Date::new(1970, 1, 1).unwrap_or(jiff::civil::Date::MIN)

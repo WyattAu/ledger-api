@@ -81,3 +81,14 @@ and every ordered pair of shared dates for the age arithmetic.
   chrono arms of the four helpers (they become plain jiff). If the ADR is
   no-go, delete the jiff dependency, feature, and arms instead. The chrono
   path is not deleted in this lane.
+
+## Deletion executed (lane J2, RUSTSEC-2026-0543)
+
+The documented deletion step is applied: chrono left the dependency graph,
+jiff is the only engine (no feature toggle), and the dual-run differential
+harness (`tests/chrono_jiff_dualrun.rs`) is retired. The four aging
+helpers are plain jiff; classified-delta notes above are retained as the
+migration evidence. Version 0.2.0 -> 0.3.0: `ApiDate` is a public type
+that changed; estate-integration consumes this crate on the exact =0.1.2
+pin and is unaffected. The advisory deny (cargo deny advisories,
+RUSTSEC-2026-0543) is clear.

@@ -1,6 +1,6 @@
 [package]
 name = "accounting-api"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
 description = "HTTP API over the WyattAu accounting estate — ledger, reconciliation, reports, tax, all from the released crates"
@@ -9,16 +9,9 @@ repository = "https://github.com/WyattAu/ledger-api"
 keywords = ["accounting", "api", "ledger", "axum", "finance"]
 categories = ["finance", "api-bindings"]
 
-[features]
-# Dual-run switch (CHRONO-JIFF-DUALRUN.md): the API's date surface reads
-# through jiff instead of chrono. chrono stays the default; enabling `jiff`
-# selects the jiff arm.
-jiff = ["dep:jiff"]
-
 [dependencies]
 double-entry = "=0.1.2"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-jiff = { version = "1.1", optional = true }
+jiff = "1.1"
 uuid = { version = "1", features = ["v4"] }
 hmac = "0.12"
 sha2 = "0.10"
