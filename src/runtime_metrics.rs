@@ -119,6 +119,7 @@ impl RuntimeSample {
 
     /// The gauge values this sample contributes, as `(name, value)`.
     /// `None` values contribute nothing.
+    // display-only float: metrics gauge export, no money arithmetic
     #[allow(clippy::cast_precision_loss)] // KiB and fault counts are far below 2^53
     fn gauges(self) -> [(&'static str, Option<f64>); 13] {
         let kib = |value: Option<u64>| value.map(|v| v as f64);

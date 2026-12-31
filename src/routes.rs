@@ -680,21 +680,23 @@ async fn erpnext_webhook(
 
             // Amount: grand_total (document-currency decimal string) → minor units.
             // No FX: the posting carries the document's currency as-is.
+            // Fixed-point parse (money-math): replaces the former
+            // `parse::<f64>() * 100.0` round-trip, which lost half-cents on
+            // inputs like "1234.565" and precision past 2^53.
             let grand = doc.grand_total.as_deref().unwrap_or("0");
-            let amount_f64: f64 = grand.parse().map_err(|_| {
+            let minor = parse_minor_units(grand).ok_or_else(|| {
                 (
                     StatusCode::BAD_REQUEST,
                     Json(serde_json::json!({ "error": "grand_total is not a number" })),
                 )
             })?;
-            if !(amount_f64.is_finite()) || amount_f64 <= 0.0 {
+            if minor <= 0 {
                 return Ok(Json(ErpnextWebhookResponse {
                     posted: false,
                     reason: Some("grand_total is not a positive amount".into()),
                     entry_id: None,
                 }));
             }
-            let minor = (amount_f64 * 100.0).round() as i64;
             let currency = double_entry::money::currencies::by_alpha("USD")
                 .ok_or_else(|| missing_account_response("LEDGER_CURRENCY"))?;
             let amount = double_entry::money::Amount::minor(minor, *currency);
@@ -776,4 +778,67 @@ fn missing_account_response(var: &str) -> (StatusCode, Json<serde_json::Value>) 
             serde_json::json!({ "error": format!("{var} not configured — refusing to post into a misconfigured chart") }),
         ),
     )
+}
+
+/// Parses a decimal amount string into minor units (2-dp fixed point),
+/// rounding half-away-from-zero at further digits. Magnitude is computed
+/// in `i64` cents with checked arithmetic; any non-plain-decimal input
+/// (empty, signs-only, exponents, `inf`/`nan`, overflow past `i64`)
+/// returns `None` so no absurd amount can post.
+fn parse_minor_units(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let (negative, digits) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let (int_part, frac_part) = match digits.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (digits, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    if !int_part.bytes().all(|b| b.is_ascii_digit())
+        || !frac_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let mut minor: i64 = 0;
+    for b in int_part.bytes() {
+        minor = minor.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+    }
+    let frac = frac_part.as_bytes();
+    let d1 = frac.first().copied();
+    let d2 = frac.get(1).copied();
+    minor = minor.checked_mul(10)?.checked_add(i64::from(d1.unwrap_or(b'0') - b'0'))?;
+    minor = minor.checked_mul(10)?.checked_add(i64::from(d2.unwrap_or(b'0') - b'0'))?;
+    // Digits beyond the 2nd fraction decimal: the 3rd digit alone decides
+    // half-away-from-zero rounding (>= 5 rounds up; later digits cannot
+    // pull the value back below the half point).
+    if frac.get(2).is_some_and(|&d| d >= b'5') {
+        minor = minor.checked_add(1)?;
+    }
+    if negative {
+        minor = -minor;
+    }
+    Some(minor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_minor_units;
+
+    #[test]
+    fn parse_minor_units_known_values() {
+        assert_eq!(parse_minor_units("1234.56"), Some(123_456));
+        // Regression: the former f64 path computed 1234.565 * 100.0 =
+        // 123456.49999… → rounded to 123456, silently dropping a half-cent.
+        // Fixed point rounds half-away-from-zero → 123457.
+        assert_eq!(parse_minor_units("1234.565"), Some(123_457));
+        assert_eq!(parse_minor_units("0"), Some(0)); // caller rejects <= 0
+        assert_eq!(parse_minor_units("-5.00"), Some(-500)); // caller rejects
+        assert_eq!(parse_minor_units("abc"), None); // 400, same as before
+        assert_eq!(parse_minor_units("1e5"), None); // exponents rejected
+        assert_eq!(parse_minor_units("99999999999999999999"), None); // overflow rejected
+    }
 }
